@@ -1,5 +1,5 @@
 // Netz zuerst (damit Updates sofort ankommen), offline aus dem Cache.
-const CACHE = 'kalorien-v3';
+const CACHE = 'kalorien-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './lebensmittel.json'];
 
 self.addEventListener('install', e => {

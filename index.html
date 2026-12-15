@@ -132,6 +132,7 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
 .sum{font-size:20px;font-weight:700;margin-top:14px}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .acts .prim{flex:1 1 140px}
+.err{color:var(--tomd)}
 .tog{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:15px}
 .tog input{width:24px;min-height:24px;height:24px;accent-color:var(--tom)}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--aub);color:#fff;border-radius:14px;padding:6px 6px 6px 16px;display:none;align-items:center;gap:12px;z-index:30;max-width:calc(100% - 32px)}
@@ -251,9 +252,29 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
     <div class="acts"><button id="calc" style="background:var(--bg)">Ausrechnen</button></div>
     <p class="hint" id="calcout"></p>
    </div>
+   <div class="card" id="synccard">
+    <h3>Sync iPhone &amp; iPad</h3>
+    <p class="hint" id="syncstat">Aus. Deine Daten liegen nur auf diesem Gerät.</p>
+    <div id="syncon" hidden>
+     <div class="acts"><button class="prim" id="syncnow">Jetzt synchronisieren</button><button id="synccode" style="background:var(--bg)">Sync-Code kopieren</button></div>
+     <p class="hint">Den Sync-Code auf dem anderen Gerät unten einfügen (z. B. per AirDrop oder Notizen übertragen). Er enthält deinen Zugangsschlüssel – nicht weitergeben.</p>
+     <div class="acts"><button id="syncoff" style="background:var(--bg)">Sync auf diesem Gerät ausschalten</button></div>
+    </div>
+    <div id="syncsetup">
+     <label style="margin-top:10px">Sync-Code einfügen (vom anderen Gerät)<textarea id="scode" rows="2" placeholder="KSYNC1:…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></label>
+     <details style="margin-top:10px"><summary style="cursor:pointer;font-size:14px">Erstes Gerät: Zugang selbst eintragen</summary>
+      <div class="grid2" style="margin-top:8px">
+       <label>GitHub-Benutzername<input id="sowner" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="dein-name"></label>
+       <label>Privates Repository<input id="srepo" autocapitalize="off" autocomplete="off" spellcheck="false" value="kalorien-daten"></label>
+      </div>
+      <label style="margin-top:10px">Zugangsschlüssel (Fine-grained Token)<input id="stoken" type="password" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+     </details>
+     <div class="acts"><button class="prim" id="syncsave">Sync einschalten</button></div>
+    </div>
+   </div>
    <div class="card">
     <h3>Backup</h3>
-    <p class="hint">Deine Daten liegen nur auf diesem iPhone. Sichere sie ab und zu als Datei (z. B. in iCloud Drive).</p>
+    <p class="hint">Sichere deine Daten ab und zu als Datei (z. B. in iCloud Drive) – auch mit Sync sinnvoll.</p>
     <div class="acts"><button class="prim" id="exp">Backup speichern</button><button id="impf" style="background:var(--bg)">Backup laden</button></div>
     <input type="file" id="file" accept=".json,application/json,text/plain" hidden>
     <details style="margin-top:14px"><summary style="cursor:pointer;font-size:14px">Daten aus der Claude-Version übernehmen</summary>
@@ -273,7 +294,7 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
 
 <script>
 {
-const VERSION='1.2';
+const VERSION='1.3';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -348,8 +369,8 @@ const scaleX=(x,g)=>Object.fromEntries(Object.entries(x).map(([k,v])=>[k,Math.ro
 /* ---------- storage ---------- */
 function load(){
  try{const o=JSON.parse(localStorage.getItem(KEY)||'null');
-  if(o&&o.v===2)return migrate({v:2,goals:{...DEF,...o.goals},calc:o.calc||null,sex:o.sex||null,foods:o.foods||{},days:o.days||{},hideInstall:!!o.hideInstall})}catch(e){}
- return{v:2,goals:{...DEF},calc:null,foods:seed(),days:{},hideInstall:false};
+  if(o&&o.v===2)return migrate({v:2,goals:{...DEF,...o.goals},calc:o.calc||null,sex:o.sex||null,gmt:o.gmt||0,foods:o.foods||{},days:o.days||{},del:o.del||{},fdel:o.fdel||{},hideInstall:!!o.hideInstall})}catch(e){}
+ return{v:2,goals:{...DEF},calc:null,sex:null,gmt:0,foods:seed(),days:{},del:{},fdel:{},hideInstall:false};
 }
 /* ältere Daten: Startliste und deren Einträge um Mikronährstoffe ergänzen */
 function migrate(o){
@@ -359,9 +380,10 @@ function migrate(o){
  return o;
 }
 let D=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(D));return true}catch(e){flash('Speichern fehlgeschlagen – ist der Speicher voll?');return false}}
+function save(noSync){try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){flash('Speichern fehlgeschlagen – ist der Speicher voll?');return false}if(!noSync)try{Sync.soon()}catch(e){}return true}
+const now=()=>Date.now();
 const day=k=>D.days[k]||(D.days[k]={entries:[],weight:null});
-const tidy=k=>{const d=D.days[k];if(d&&!d.entries.length&&!d.weight)delete D.days[k]};
+const tidy=k=>{const d=D.days[k];if(d&&!d.entries.length&&!d.weight&&!d.wt)delete D.days[k]};
 try{navigator.storage?.persist?.()}catch(e){}
 
 let cur=key(new Date()),view='day',followToday=true;
@@ -493,7 +515,7 @@ function renderRes(fromOff){
 function adopt(f){ // Treffer aus Datenbank/online in die eigene Liste übernehmen
  if(D.foods[f.id])return D.foods[f.id];
  const o={id:f.id,n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,u:f.u||'g',pn:f.pn||'',pg:f.pg||0,x:f.x||null,src:f.src||'',fav:false,used:0,last:0};
- D.foods[o.id]=o;save();return o;
+ o.mt=now();delete D.fdel[o.id];D.foods[o.id]=o;save();return o;
 }
 $('#q').addEventListener('input',()=>renderRes());
 $('#addf').addEventListener('submit',e=>{e.preventDefault();const b=$('#res button');if(b&&!$('#res').hidden)b.click()});
@@ -543,9 +565,9 @@ function amountSheet(f,entry){
   const gg=num1($('#sg').value,5000);if(!gg){$('#sg').focus();return}
   const v=calc(f,gg);const m=$('#smeal').value;const d=day(cur);
   const data={n:f.n,a:`${de(gg)} ${unit(f)}`,g:gg,fid:f.id,...v,m};
-  if(entry){Object.assign(d.entries.find(x=>x.id===entry.id)||{},data)}
-  else{d.entries.push({id:uid(),...data,t:Date.now()});f.used=(f.used||0)+1;f.last=Date.now()}
-  f.lastG=gg;save();close();renderDay();
+  if(entry){Object.assign(d.entries.find(x=>x.id===entry.id)||{},data,{mt:now()})}
+  else{d.entries.push({id:uid(),...data,t:now()});f.used=(f.used||0)+1;f.last=now()}
+  f.lastG=gg;f.mt=now();save();close();renderDay();
   if(!entry)flash(`${f.n} hinzugefügt`);
  };
  if(entry)$('#sdel').onclick=()=>delEntry(entry.id);
@@ -563,16 +585,16 @@ function quickSheet(entry){
   const k=num($('#qk').value);if(!k&&!dec($('#qp').value)){$('#qk').focus();return}
   const data={n:$('#qn').value.trim()||'Schnell-Eintrag',a:entry?.a||'',k,p:num1($('#qp').value),c:num1($('#qc').value),f:num1($('#qf').value),m:$('#smeal').value};
   const d=day(cur);
-  if(entry){const x=d.entries.find(y=>y.id===entry.id);if(x){Object.assign(x,data);delete x.fid;delete x.g;delete x.x}}
-  else d.entries.push({id:uid(),...data,t:Date.now()});
+  if(entry){const x=d.entries.find(y=>y.id===entry.id);if(x){Object.assign(x,data,{mt:now()});delete x.fid;delete x.g;delete x.x}}
+  else d.entries.push({id:uid(),...data,t:now()});
   save();close();renderDay();
  };
  if(entry)$('#sdel').onclick=()=>delEntry(entry.id);
 }
 function delEntry(id){
  const k=cur,d=day(k);const i=d.entries.findIndex(x=>x.id===id);if(i<0)return close();
- const [gone]=d.entries.splice(i,1);tidy(k);save();close();renderDay();
- flash(`„${gone.n}“ gelöscht`,()=>{day(k).entries.splice(i,0,gone);save();renderDay()});
+ const [gone]=d.entries.splice(i,1);D.del[gone.id]=now();tidy(k);save();close();renderDay();
+ flash(`„${gone.n}“ gelöscht`,()=>{delete D.del[gone.id];gone.mt=now();day(k).entries.splice(i,0,gone);save();renderDay()});
 }
 function foodSheet(f,opt={}){
  const isNew=!f;const x=f||{n:opt.n||'',k:'',p:'',c:'',f:'',u:'g',pn:'',pg:'',fav:false};
@@ -599,12 +621,12 @@ function foodSheet(f,opt={}){
   const xx={};for(const n of NUT){const r=$('#fx-'+n.k).value.trim();if(r!=='')xx[n.k]=Math.max(0,Math.min(100000,dec(r)||0))}
   o.x=Object.keys(xx).length?xx:null;
   if(o.p+o.c+o.f>100.5){$('#ferr').textContent='Eiweiß + KH + Fett ergeben über 100 g pro 100 g – bitte prüfen.';return}
-  D.foods[o.id]=o;save();
+  o.mt=now();delete D.fdel[o.id];D.foods[o.id]=o;save();
   if(opt.thenAdd)amountSheet(o);else{close();flash(isNew?'Lebensmittel angelegt':'Gespeichert')}
   renderDay();if(view==='foods')renderFoods();
  };
- if(!isNew)$('#fdel').onclick=()=>{const g=D.foods[f.id];delete D.foods[f.id];save();close();renderDay();renderFoods();
-  flash(`„${g.n}“ gelöscht`,()=>{D.foods[g.id]=g;save();renderDay();renderFoods()})};
+ if(!isNew)$('#fdel').onclick=()=>{const g=D.foods[f.id];delete D.foods[f.id];D.fdel[g.id]=now();save();close();renderDay();renderFoods();
+  flash(`„${g.n}“ gelöscht`,()=>{delete D.fdel[g.id];g.mt=now();D.foods[g.id]=g;save();renderDay();renderFoods()})};
 }
 
 /* ---------- foods tab ---------- */
@@ -647,7 +669,7 @@ function renderWeek(){
 $('#bars').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b){cur=b.dataset.k;followToday=cur===key(new Date());setView('day')}});
 $('#wf').addEventListener('submit',e=>{
  e.preventDefault();const v=dec($('#wt').value);const d=day(cur);
- d.weight=(v>20&&v<400)?Math.round(v*10)/10:null;tidy(cur);save();renderWeek();flash(d.weight?'Gewicht gespeichert':'Gewicht entfernt');$('#wt').blur();
+ d.weight=(v>20&&v<400)?Math.round(v*10)/10:null;d.wt=now();tidy(cur);save();renderWeek();flash(d.weight?'Gewicht gespeichert':'Gewicht entfernt');$('#wt').blur();
 });
 
 /* ---------- settings ---------- */
@@ -657,9 +679,9 @@ function fillSet(){
  $('#sx').value=sex();
  $('#ver').textContent=`Version ${VERSION} · ${Object.keys(D.days).length} Tage · ${Object.keys(D.foods).length} Lebensmittel`;
 }
-$('#sx').addEventListener('change',()=>{D.sex=$('#sx').value;save();renderDay();flash('Referenzwerte angepasst')});
+$('#sx').addEventListener('change',()=>{D.sex=$('#sx').value;D.gmt=now();save();renderDay();flash('Referenzwerte angepasst')});
 $('#saveg').onclick=()=>{
- D.goals={k:num($('#gk').value)||DEF.k,p:num($('#gp').value),c:num($('#gc').value),f:num($('#gf').value)};
+ D.goals={k:num($('#gk').value)||DEF.k,p:num($('#gp').value),c:num($('#gc').value),f:num($('#gf').value)};D.gmt=now();
  save();renderHead();flash('Ziele gespeichert');
 };
 $('#calc').onclick=()=>{
@@ -668,7 +690,7 @@ $('#calc').onclick=()=>{
  const bmr=10*w+6.25*h-5*a+(s==='m'?5:-161);const tdee=Math.round(bmr*l);
  const k=Math.round((tdee+g)/10)*10;const p=Math.round(w*(g<0?2:1.8));const f=Math.round(w*.8);const c=Math.max(0,Math.round((k-p*4-f*9)/4));
  $('#gk').value=k;$('#gp').value=p;$('#gc').value=c;$('#gf').value=f;
- D.calc={s,a,h,w:$('#cw').value,l:$('#cl').value,g:$('#cg').value};save();
+ D.calc={s,a,h,w:$('#cw').value,l:$('#cl').value,g:$('#cg').value};D.gmt=now();save();
  $('#calcout').textContent=`Grundumsatz ${Math.round(bmr)} kcal, Gesamtumsatz etwa ${tdee} kcal. Oben eingetragen – mit „Ziele speichern“ übernehmen.`;
 };
 $('#exp').onclick=async()=>{
@@ -696,11 +718,117 @@ function importText(txt){
   const add=d.entries.map(cleanEntry).filter(e=>!ids.has(e.id));
   cur0.entries.push(...add);if(d.weight&&!cur0.weight)cur0.weight=num1(d.weight,400);tidy(k);n++;
  }
- if(o.goals&&o.goals.k)D.goals={k:num(o.goals.k),p:num(o.goals.p),c:num(o.goals.c),f:num(o.goals.f)};
- if(full&&o.foods)for(const f of Object.values(o.foods)){if(f&&f.id&&f.n&&typeof f.k==='number')D.foods[f.id]={...f,n:String(f.n).slice(0,80)}}
+ if(o.goals&&o.goals.k){D.goals={k:num(o.goals.k),p:num(o.goals.p),c:num(o.goals.c),f:num(o.goals.f)};D.gmt=now()}
+ if(full&&o.foods)for(const f of Object.values(o.foods)){if(f&&f.id&&f.n&&typeof f.k==='number')D.foods[f.id]={...f,n:String(f.n).slice(0,80),mt:now()}}
  if(full&&o.calc)D.calc=o.calc;
  save();$('#imp').value='';$('#iomsg').textContent=`${n} Tage übernommen.`;renderDay();fillSet();
 }
+
+/* ---------- Sync über privates GitHub-Repository ---------- */
+/* Zusammenführen: Einträge/Lebensmittel nach ID, neuere Änderung gewinnt; Löschungen als Grabsteine. */
+function mergeData(L,R){
+ const t=e=>e.mt||e.t||0;
+ const mx=(a,b)=>{const o={...(b||{})};for(const[k,v]of Object.entries(a||{}))o[k]=Math.max(v,o[k]||0);return o};
+ const del=mx(L.del,R.del),fdel=mx(L.fdel,R.fdel);
+ const cut=now()-90*864e5;for(const m of[del,fdel])for(const k in m)if(m[k]<cut)delete m[k];
+ const g=(R.gmt||0)>(L.gmt||0)?R:L;
+ const foods={};
+ for(const src of[L.foods||{},R.foods||{}])for(const f of Object.values(src)){if(!f||!f.id)continue;const c=foods[f.id];if(!c||(f.mt||0)>(c.mt||0))foods[f.id]=f}
+ for(const id in foods)if(fdel[id]&&fdel[id]>=(foods[id].mt||0))delete foods[id];
+ const days={};
+ for(const k of new Set([...Object.keys(L.days||{}),...Object.keys(R.days||{})])){
+  const a=(L.days||{})[k]||{entries:[]},b=(R.days||{})[k]||{entries:[]};const m={};
+  for(const e of[...(a.entries||[]),...(b.entries||[])]){const c=m[e.id];if(!c||t(e)>t(c))m[e.id]=e}
+  const entries=Object.values(m).filter(e=>!(del[e.id]&&del[e.id]>=t(e))).sort((x,y)=>(x.t||0)-(y.t||0));
+  const w=(b.wt||0)>(a.wt||0)?b:a;
+  if(entries.length||w.weight||w.wt)days[k]={entries,weight:w.weight??null,wt:w.wt||0};
+ }
+ return{v:2,goals:g.goals||{...DEF},calc:g.calc||null,sex:g.sex||null,gmt:g.gmt||0,foods,days,del,fdel};
+}
+const SYNCKEY='kt2sync';
+const Sync=(()=>{
+ let cfg=null,busy=false,again=false,timer=null,last=0,err='';
+ try{cfg=JSON.parse(localStorage.getItem(SYNCKEY)||'null')}catch(e){}
+ if(cfg)last=cfg.last||0;
+ const b64e=str=>{const by=new TextEncoder().encode(str);let s='';for(let i=0;i<by.length;i+=0x8000)s+=String.fromCharCode.apply(null,by.subarray(i,i+0x8000));return btoa(s)};
+ const b64d=b=>new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+ const FILE='kalorien.json';
+ const api=(c,opt={},raw)=>fetch(`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${FILE}`,
+  {...opt,cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(opt.body?{'Content-Type':'application/json'}:{})}});
+ const why=r=>r.status===401?'Zugangsschlüssel ungültig oder abgelaufen':r.status===403?'Keine Berechtigung – Schlüssel braucht „Contents: Read and write“ für dieses Repository':r.status===404?'Repository nicht gefunden – Name und Schlüssel prüfen':'GitHub-Fehler '+r.status;
+ async function pull(c){
+  const r=await api(c);
+  if(r.status===404){const chk=await fetch(`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`,{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json'}});
+   if(chk.ok)return{sha:null,data:null};throw new Error(why(chk))}
+  if(!r.ok)throw new Error(why(r));
+  const j=await r.json();let txt;
+  if(j.content)txt=b64d(j.content);
+  else{const rr=await api(c,{},true);if(!rr.ok)throw new Error(why(rr));txt=await rr.text()}
+  return{sha:j.sha,data:JSON.parse(txt)};
+ }
+ const payload=d=>({v:2,goals:d.goals,calc:d.calc,sex:d.sex,gmt:d.gmt,foods:d.foods,days:d.days,del:d.del,fdel:d.fdel});
+ async function once(c){
+  const{sha,data}=await pull(c);
+  const merged=data?mergeData(payload(D),data):mergeData(payload(D),{});
+  const txt=JSON.stringify(merged);
+  if(!data||txt!==JSON.stringify(mergeData(data,{}))){
+   const r=await api(c,{method:'PUT',body:JSON.stringify({message:'Sync '+new Date().toLocaleString('de-DE'),content:b64e(txt),...(sha?{sha}:{})})});
+   if(r.status===409||r.status===422)return'conflict';
+   if(!r.ok)throw new Error(why(r));
+  }
+  if(JSON.stringify(payload(D))!==txt){
+   if(S){return'later'} // ein Fenster ist offen: später übernehmen
+   D={...merged,hideInstall:D.hideInstall};save(true);refresh();
+  }
+  return'ok';
+ }
+ async function run(){
+  if(!cfg)return;if(busy){again=true;return}
+  if(!navigator.onLine){err='Offline – wird nachgeholt, sobald Internet da ist.';ui();return}
+  busy=true;err='';ui();
+  try{
+   let r=await once(cfg);if(r==='conflict')r=await once(cfg);
+   if(r==='conflict')throw new Error('Gleichzeitige Änderung – bitte nochmal synchronisieren');
+   if(r==='later')setTimeout(run,4000);
+   last=now();cfg.last=last;try{localStorage.setItem(SYNCKEY,JSON.stringify(cfg))}catch(e){}
+  }catch(e){err=e&&e.message?e.message:'Sync fehlgeschlagen';if(/Failed to fetch|Load failed|NetworkError/i.test(err))err='Keine Verbindung – wird später nachgeholt.'}
+  busy=false;ui();
+  if(again){again=false;run()}
+ }
+ function soon(){if(!cfg)return;clearTimeout(timer);timer=setTimeout(run,2500)}
+ function ui(){
+  const on=!!cfg;$('#syncon').hidden=!on;$('#syncsetup').hidden=on;
+  const st=$('#syncstat');
+  if(!on){st.textContent='Aus. Deine Daten liegen nur auf diesem Gerät.';st.classList.remove('err');return}
+  st.classList.toggle('err',!!err);
+  st.textContent=busy?'Synchronisiere …':err?err:last?`An. Zuletzt synchronisiert: ${new Date(last).toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'})} (${cfg.owner}/${cfg.repo})`:`An (${cfg.owner}/${cfg.repo})`;
+ }
+ async function enable(c){
+  c={owner:String(c.owner||'').trim(),repo:String(c.repo||'').trim(),token:String(c.token||'').trim()};
+  if(!/^[A-Za-z0-9-]+$/.test(c.owner)||!/^[A-Za-z0-9._-]+$/.test(c.repo)||c.token.length<20)throw new Error('Bitte Benutzername, Repository und Schlüssel prüfen.');
+  const r=await fetch(`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`,{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json'}});
+  if(!r.ok)throw new Error(why(r));
+  const j=await r.json();if(!j.private)throw new Error('Das Repository ist öffentlich – bitte ein privates verwenden, sonst kann jeder deine Daten sehen.');
+  cfg=c;localStorage.setItem(SYNCKEY,JSON.stringify(cfg));await run();
+ }
+ function disable(){cfg=null;last=0;err='';try{localStorage.removeItem(SYNCKEY)}catch(e){}ui()}
+ const code=()=>cfg?'KSYNC1:'+btoa(JSON.stringify({o:cfg.owner,r:cfg.repo,t:cfg.token})):'';
+ const parse=s=>{const m=String(s).trim().match(/^KSYNC1:([A-Za-z0-9+/=]+)$/);if(!m)return null;try{const o=JSON.parse(atob(m[1]));return{owner:o.o,repo:o.r,token:o.t}}catch(e){return null}};
+ return{run,soon,ui,enable,disable,code,parse,get on(){return!!cfg}};
+})();
+$('#syncsave').onclick=async()=>{
+ const b=$('#syncsave');const fromCode=$('#scode').value.trim();
+ const c=fromCode?Sync.parse(fromCode):{owner:$('#sowner').value,repo:$('#srepo').value,token:$('#stoken').value};
+ if(!c){$('#syncstat').textContent='Der Sync-Code ist unvollständig – bitte nochmal komplett kopieren.';$('#syncstat').classList.add('err');return}
+ b.disabled=true;b.textContent='Prüfe …';
+ try{await Sync.enable(c);$('#scode').value='';$('#stoken').value='';flash('Sync ist an')}
+ catch(e){$('#syncstat').textContent=e.message;$('#syncstat').classList.add('err')}
+ b.disabled=false;b.textContent='Sync einschalten';
+};
+$('#syncnow').onclick=()=>Sync.run();
+$('#synccode').onclick=async()=>{try{await navigator.clipboard.writeText(Sync.code());flash('Sync-Code kopiert')}catch(e){flash('Kopieren wurde blockiert')}};
+$('#syncoff').onclick=()=>{Sync.disable();flash('Sync auf diesem Gerät aus – Daten bleiben erhalten')};
+window.addEventListener('online',()=>Sync.run());
 
 /* ---------- nav ---------- */
 function setView(v){
@@ -713,15 +841,16 @@ document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.cl
 const go=n=>{cur=shift(cur,n);followToday=cur===key(new Date());refresh()};
 $('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
 $('#dlbl').onclick=()=>{cur=key(new Date());followToday=true;refresh()};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){D=load();if(followToday)cur=key(new Date());refresh()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){D=load();if(followToday)cur=key(new Date());refresh();Sync.run()}});
 
 /* ---------- install hint (iPhone, nicht installiert) ---------- */
 const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
 if(!standalone&&!D.hideInstall&&(/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)))$('#install').hidden=false;
-$('#instx').onclick=()=>{$('#install').hidden=true;D.hideInstall=true;save()};
+$('#instx').onclick=()=>{$('#install').hidden=true;D.hideInstall=true;save(true)};
 
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 refresh();
+Sync.ui();Sync.run();
 }
 </script>
 </body>
