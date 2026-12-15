@@ -46,6 +46,19 @@ header h1{font-size:22px;font-weight:800}
 .mac .row{display:flex;justify-content:space-between;font-size:14px;font-weight:500;gap:8px}
 .mac .bar{height:10px;border-radius:6px;background:rgb(255 255 255/.25);overflow:hidden;margin-top:4px}
 .mac .bar i{display:block;height:100%;border-radius:6px;background:#fff}
+.nuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px 28px;margin-top:14px}
+.nut .row{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+.nut .row b{font-weight:600}
+.nut .row span{color:var(--mute);white-space:nowrap}
+.nut .bar{height:8px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:5px}
+.nut .bar i{display:block;height:100%;border-radius:5px;background:var(--tom)}
+.nut.lim .bar i{background:var(--mute)}
+.nut.over .bar i{background:var(--tom)}
+.nut.over .row span{color:var(--tomd);font-weight:600}
+.nut .cov{font-size:12px;color:var(--mute);margin-top:2px}
+details.more{margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:4px 14px}
+details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+details.more .grid4{margin:4px 0 12px}
 .kstats{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
 .kstats b{display:block;font-size:22px}
 main{padding-top:18px;padding-bottom:calc(60px + env(safe-area-inset-bottom,0px))}
@@ -172,6 +185,11 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
    <div class="res" id="res" hidden></div>
    <div class="chips" id="chips"></div>
    <div id="meals"></div>
+   <div class="sect" style="margin-top:34px">
+    <h2>Nährstoffe</h2>
+    <p class="hint" id="nutref"></p>
+    <div class="nuts" id="nuts"></div>
+   </div>
   </section>
 
   <section id="v-week" hidden>
@@ -187,6 +205,11 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
      <button class="prim" type="submit">Für diesen Tag speichern</button>
     </form>
     <div class="wlist" id="wlist"></div>
+   </div>
+   <div class="sect">
+    <h2>Nährstoffe im Schnitt</h2>
+    <p class="hint">Durchschnitt der eingetragenen Tage dieser Woche. Bei Mikronährstoffen zählt der Schnitt mehr als der einzelne Tag.</p>
+    <div class="nuts" id="wnuts"></div>
    </div>
   </section>
 
@@ -209,6 +232,8 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
      <label>Fett (g)<input id="gf" type="number" inputmode="numeric"></label>
     </div>
     <div class="acts"><button class="prim" id="saveg">Ziele speichern</button></div>
+    <label style="margin-top:16px">Nährstoffbedarf berechnen für<select id="sx"><option value="m">Mann (Erwachsene)</option><option value="w">Frau (Erwachsene)</option></select></label>
+    <p class="hint">Referenzwerte der Deutschen Gesellschaft für Ernährung (DGE) für Erwachsene von 25 bis 50 Jahren.</p>
    </div>
    <div class="card">
     <h3>Ziel ausrechnen</h3>
@@ -246,7 +271,7 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
 
 <script>
 {
-const VERSION='1.0';
+const VERSION='1.1';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -281,13 +306,55 @@ const SEED=[
 ['Vollmilchschokolade',535,7.5,56,30,'g','Riegel',25],['Proteinpulver (Whey)',380,75,8,5,'g','Messlöffel',30],
 ['Kaffee schwarz',2,0.2,0.3,0,'ml','Tasse',200],['Cola',42,0,10.6,0,'ml','Dose',330],['Orangensaft',45,0.7,10,0.2,'ml','Glas',200],['Bier',43,0.5,3,0,'ml','Flasche',500]
 ];
-const seed=()=>Object.fromEntries(SEED.map(([n,k,p,c,f,u,pn,pg],i)=>['s'+i,{id:'s'+i,n,k,p,c,f,u,pn,pg,fav:false,used:0,last:0}]));
+/* Mikronährstoffe pro 100 g, gleiche Reihenfolge wie SEED. Durchschnittswerte (Größenordnung USDA/BLS).
+   [Ballaststoffe g, Zucker g, Salz g, Vit. C mg, Vit. D µg, B12 µg, Folat µg, Calcium mg, Eisen mg, Magnesium mg, Kalium mg, Zink mg] */
+const NK=['fi','su','sa','vc','vd','b12','fol','ca','fe','mg','ka','zn'];
+const MICRO=[
+[10,1,0.01,0,0,0,50,50,4.5,130,360,3.6],[7,3,1.1,0,0,0,30,50,2.5,70,250,2],[3,2,1.3,0,0,0,25,25,1,25,130,0.8],
+[0,0.6,0.02,0,1.2,0.2,0,15,0,2,20,0.1],[0,0,2,0,0.3,1.5,20,800,0.2,30,120,3.9],[0,0.4,0.35,0,2,1.1,50,55,1.8,12,140,1.3],
+[0,4.8,0.1,1,0.1,0.4,6,120,0.05,12,150,0.4],[0,4.9,0.1,1,0.03,0.4,6,120,0.05,12,150,0.4],[0,4,0.12,1,0.06,0.4,10,120,0.1,12,160,0.5],
+[0,4,0.1,1,0,0.8,20,90,0.2,12,160,0.5],[0,4,0.1,0,0,0.5,10,130,0.1,15,150,0.5],[0,3,0.8,0,0.2,0.3,10,80,0.1,8,100,0.5],
+[0,1,0.5,0,0.4,1.5,10,400,0.2,15,80,2.5],[0,1,2.3,0,0.5,0.5,3,10,1,20,280,2],[0,1,4,0,0.5,1.5,3,15,1.5,20,300,3],
+[2,17,0,10,0,0,20,6,0.3,30,370,0.2],[2.3,10,0,10,0,0,5,6,0.2,5,110,0.1],[2,9,0,50,0,0,30,40,0.2,10,180,0.1],
+[1.2,2.6,0.01,20,0,0,20,10,0.3,10,240,0.2],[0.5,1.7,0.01,3,0,0,15,15,0.2,8,150,0.2],[3,1.7,0.03,90,0,0,110,50,0.8,20,320,0.4],[6.5,0.5,0.01,10,0,0,80,12,0.5,29,480,0.6],
+[0.4,0.1,0,0,0,0,3,3,0.2,12,35,0.5],[1.8,0.6,0,0,0,0,7,7,0.5,18,45,0.5],[1.8,0.8,0.01,12,0,0,10,6,0.4,20,380,0.3],
+[3.5,0.3,0.6,5,0,0,20,12,0.8,30,550,0.5],[0,0,0.15,0,0.1,0.3,5,10,0.6,28,330,0.8],[0,0,0.15,0,0.2,2.5,7,15,2.2,20,300,4.5],
+[0,0,0.15,0,11,3,25,12,0.4,28,360,0.4],[0,0,0.8,0,2,3,5,15,1.3,30,250,0.6],[2,3,1.3,2,0.1,0.4,15,180,1.2,22,180,1.2],
+[0,0,0,0,0,0,0,1,0.6,0,1,0],[6,6,0.4,0,0,0,90,45,1.9,170,650,2.8],[12,4.4,0,0,0,0,44,270,3.7,270,730,3.1],
+[0,100,0,0,0,0,0,1,0,0,2,0],[0,82,0,0.5,0,0,2,6,0.4,2,50,0.2],[3,56,0.1,0,0,0,10,110,2,60,400,1],
+[2,55,0.2,0,0,0.4,10,200,1.5,60,400,1.2],[0,6,0.5,0,0,1,0,500,1,100,500,2],
+[0,0,0,0,0,0,2,2,0,7,90,0],[0,10.6,0.01,0,0,0,0,2,0,0,2,0],[0.2,9,0,35,0,0,25,10,0.2,10,180,0.1],[0,0,0.01,0,0,0,6,4,0,6,30,0]
+];
+const mx=i=>Object.fromEntries(NK.map((k,j)=>[k,MICRO[i][j]]));
+const seed=()=>Object.fromEntries(SEED.map(([n,k,p,c,f,u,pn,pg],i)=>['s'+i,{id:'s'+i,n,k,p,c,f,u,pn,pg,x:mx(i),fav:false,used:0,last:0}]));
+const NUT=[
+ {k:'fi',n:'Ballaststoffe',u:'g',ref:()=>30},
+ {k:'su',n:'Zucker',u:'g',info:1},
+ {k:'sa',n:'Salz',u:'g',max:6},
+ {k:'vc',n:'Vitamin C',u:'mg',ref:s=>s==='w'?95:110},
+ {k:'vd',n:'Vitamin D',u:'µg',ref:()=>20,note:'Den Großteil bildet der Körper über Sonnenlicht – über Essen allein kaum erreichbar.'},
+ {k:'b12',n:'Vitamin B12',u:'µg',ref:()=>4},
+ {k:'fol',n:'Folat',u:'µg',ref:()=>300},
+ {k:'ca',n:'Calcium',u:'mg',ref:()=>1000},
+ {k:'fe',n:'Eisen',u:'mg',ref:s=>s==='w'?16:11},
+ {k:'mg',n:'Magnesium',u:'mg',ref:s=>s==='w'?300:350},
+ {k:'ka',n:'Kalium',u:'mg',ref:()=>4000},
+ {k:'zn',n:'Zink',u:'mg',ref:s=>s==='w'?8:14}
+];
+const scaleX=(x,g)=>Object.fromEntries(Object.entries(x).map(([k,v])=>[k,Math.round(v*g)/100]));
 
 /* ---------- storage ---------- */
 function load(){
  try{const o=JSON.parse(localStorage.getItem(KEY)||'null');
-  if(o&&o.v===2)return{v:2,goals:{...DEF,...o.goals},calc:o.calc||null,foods:o.foods||{},days:o.days||{},hideInstall:!!o.hideInstall}}catch(e){}
+  if(o&&o.v===2)return migrate({v:2,goals:{...DEF,...o.goals},calc:o.calc||null,sex:o.sex||null,foods:o.foods||{},days:o.days||{},hideInstall:!!o.hideInstall})}catch(e){}
  return{v:2,goals:{...DEF},calc:null,foods:seed(),days:{},hideInstall:false};
+}
+/* ältere Daten: Startliste und deren Einträge um Mikronährstoffe ergänzen */
+function migrate(o){
+ const S=seed();
+ for(const f of Object.values(o.foods))if(f&&!f.x&&S[f.id]&&S[f.id].n===f.n)f.x=S[f.id].x;
+ for(const d of Object.values(o.days))for(const e of d.entries||[])if(e.x===undefined&&e.g&&o.foods[e.fid]?.x)e.x=scaleX(o.foods[e.fid].x,e.g);
+ return o;
 }
 let D=load();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(D));return true}catch(e){flash('Speichern fehlgeschlagen – ist der Speicher voll?');return false}}
@@ -299,7 +366,7 @@ let cur=key(new Date()),view='day',followToday=true;
 
 /* ---------- helpers ---------- */
 const tot=es=>es.reduce((a,e)=>({k:a.k+(+e.k||0),p:a.p+(+e.p||0),c:a.c+(+e.c||0),f:a.f+(+e.f||0)}),{k:0,p:0,c:0,f:0});
-const calc=(fd,g)=>({k:Math.round(fd.k*g/100),p:num1(fd.p*g/100),c:num1(fd.c*g/100),f:num1(fd.f*g/100)});
+const calc=(fd,g)=>({k:Math.round(fd.k*g/100),p:num1(fd.p*g/100),c:num1(fd.c*g/100),f:num1(fd.f*g/100),x:fd.x?scaleX(fd.x,g):null});
 function label(k){
  const t=key(new Date());
  if(k===t)return'Heute';if(k===shift(t,-1))return'Gestern';if(k===shift(t,1))return'Morgen';
@@ -330,6 +397,25 @@ function renderHead(){
  $('#macs').innerHTML=[['p','Eiweiß'],['c','Kohlenhydrate'],['f','Fett']].map(([m,n])=>
   `<div class="mac"><div class="row"><span>${n}</span><span>${Math.round(t[m])} / ${g[m]} g</span></div><div class="bar"><i style="width:${Math.min(100,t[m]/(g[m]||1)*100).toFixed(0)}%"></i></div></div>`).join('');
 }
+const sex=()=>D.sex||D.calc?.s||'m';
+function nutHtml(entries,days){
+ const K=entries.reduce((a,e)=>a+(+e.k||0),0);
+ if(!K)return'<div class="empty">Noch nichts eingetragen.</div>';
+ const all=entries.reduce((a,e)=>a+(e.x?+e.k||0:0),0)/K;
+ const miss=entries.filter(e=>!e.x).length;
+ const head=all<0.8?`<p class="hint" style="grid-column:1/-1;margin:0">${miss} ${miss===1?'Eintrag hat':'Einträge haben'} keine Nährstoffdaten (z. B. Schnell-Einträge) – nur ${Math.round(all*100)} % der Kalorien sind erfasst, die echten Werte liegen also höher.</p>`:'';
+ return head+NUT.map(n=>{
+  let t=0,ck=0;for(const e of entries)if(e.x&&e.x[n.k]!=null){t+=e.x[n.k];ck+=+e.k||0}
+  t=t/days;const cov=ck/K;const v=n.u==='g'?de(Math.round(t*10)/10):de(Math.round(t*(t<10?10:1))/(t<10?10:1));
+  const covTxt=cov<0.8&&cov<all-0.05?`<div class="cov">Daten für nur ${Math.round(cov*100)} % der Kalorien – Wert eher zu niedrig</div>`:'';
+
+  const note=n.note?`<div class="cov">${n.note}</div>`:'';
+  if(n.info)return`<div class="nut"><div class="row"><b>${n.n}</b><span>${v} ${n.u} · ohne Grenzwert</span></div>${covTxt}</div>`;
+  if(n.max){const pct=t/n.max*100;return`<div class="nut lim${pct>100?' over':''}"><div class="row"><b>${n.n}</b><span>${v} / max. ${n.max} ${n.u}</span></div><div class="bar"><i style="width:${Math.min(100,pct).toFixed(0)}%"></i></div>${covTxt}</div>`}
+  const ref=n.ref(sex());const pct=t/ref*100;
+  return`<div class="nut"><div class="row"><b>${n.n}</b><span>${v} / ${de(ref)} ${n.u} · ${Math.round(pct)} %${pct>=100?' ✓':''}</span></div><div class="bar"><i style="width:${Math.min(100,pct).toFixed(0)}%"></i></div>${covTxt}${note}</div>`;
+ }).join('');
+}
 function renderDay(){
  const es=(D.days[cur]||{entries:[]}).entries;
  $('#meals').innerHTML=MEALS.map(([m,n])=>{
@@ -340,6 +426,8 @@ function renderDay(){
  const favs=search('',40).filter(f=>f.fav||f.used).slice(0,14);
  $('#chips').innerHTML=favs.map(f=>`<button data-f="${esc(f.id)}">${f.fav?'<span class="star">★</span> ':''}${esc(f.n)}</button>`).join('');
  $('#chips').hidden=!favs.length;
+ $('#nuts').innerHTML=nutHtml(es,1);
+ $('#nutref').textContent=`Anteil am Tagesbedarf, Referenz: ${sex()==='w'?'Frau':'Mann'} (DGE). Lebensmittelwerte sind Durchschnittswerte – zur Orientierung.`;
  renderHead();
 }
 function renderRes(){
@@ -414,7 +502,7 @@ function quickSheet(entry){
   const k=num($('#qk').value);if(!k&&!dec($('#qp').value)){$('#qk').focus();return}
   const data={n:$('#qn').value.trim()||'Schnell-Eintrag',a:entry?.a||'',k,p:num1($('#qp').value),c:num1($('#qc').value),f:num1($('#qf').value),m:$('#smeal').value};
   const d=day(cur);
-  if(entry){const x=d.entries.find(y=>y.id===entry.id);if(x){Object.assign(x,data);delete x.fid;delete x.g}}
+  if(entry){const x=d.entries.find(y=>y.id===entry.id);if(x){Object.assign(x,data);delete x.fid;delete x.g;delete x.x}}
   else d.entries.push({id:uid(),...data,t:Date.now()});
   save();close();renderDay();
  };
@@ -432,6 +520,10 @@ function foodSheet(f,opt={}){
   <label>Name<input id="fn" value="${esc(x.n)}"></label>
   <div class="grid4"><label>kcal<input id="fk" type="text" inputmode="decimal" value="${v(x.k)}"></label><label>Eiweiß<input id="fp" type="text" inputmode="decimal" value="${v(x.p)}"></label><label>KH<input id="fc" type="text" inputmode="decimal" value="${v(x.c)}"></label><label>Fett<input id="ff" type="text" inputmode="decimal" value="${v(x.f)}"></label></div>
   <div class="grid2"><label>Einheit<select id="fu"><option value="g">pro 100 g</option><option value="ml"${x.u==='ml'?' selected':''}>pro 100 ml</option></select></label><label>Portion (optional)<input id="fpn" value="${esc(x.pn||'')}" placeholder="z. B. Scheibe"></label><label>Portionsgröße (g/ml)<input id="fpg" type="text" inputmode="decimal" value="${v(x.pg)}"></label></div>
+  <details class="more"${x.x&&Object.keys(x.x).length?' open':''}><summary>Weitere Nährwerte (optional)</summary>
+   <p class="hint" style="margin:0 0 6px">Pro 100 g. Ballaststoffe, Zucker und Salz stehen auf der Verpackung. Leer lassen, was du nicht weißt – dann wird es nicht als 0 gezählt.</p>
+   <div class="grid4">${NUT.map(n=>`<label>${n.n.replace('Vitamin ','Vit. ')} (${n.u})<input id="fx-${n.k}" type="text" inputmode="decimal" value="${x.x&&x.x[n.k]!=null?esc(de(x.x[n.k])):''}"></label>`).join('')}</div>
+  </details>
   <label class="tog"><input type="checkbox" id="ffav"${x.fav?' checked':''}> Favorit (oben als Schnellwahl)</label>
   <p class="hint" id="ferr"></p>
   <div class="acts"><button class="prim" id="fok">Speichern</button>${isNew?'':'<button id="fdel">Löschen</button>'}<button id="sx">Abbrechen</button></div>`,{mode:'food',f});
@@ -443,6 +535,8 @@ function foodSheet(f,opt={}){
   if(!dec($('#fk').value)&&$('#fk').value.trim()!=='0'){$('#ferr').textContent='Bitte kcal pro 100 g eingeben.';return}
   const o=f||{id:uid(),used:0,last:0};
   Object.assign(o,{n:n.slice(0,80),k,p:num1($('#fp').value,100),c:num1($('#fc').value,100),f:num1($('#ff').value,100),u:$('#fu').value,pn:$('#fpn').value.trim().slice(0,30),pg:num1($('#fpg').value,5000)||0,fav:$('#ffav').checked});
+  const xx={};for(const n of NUT){const r=$('#fx-'+n.k).value.trim();if(r!=='')xx[n.k]=Math.max(0,Math.min(100000,dec(r)||0))}
+  o.x=Object.keys(xx).length?xx:null;
   if(o.p+o.c+o.f>100.5){$('#ferr').textContent='Eiweiß + KH + Fett ergeben über 100 g pro 100 g – bitte prüfen.';return}
   D.foods[o.id]=o;save();
   if(opt.thenAdd)amountSheet(o);else{close();flash(isNew?'Lebensmittel angelegt':'Gespeichert')}
@@ -485,6 +579,8 @@ function renderWeek(){
   .map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
  const w=D.days[cur]?.weight;$('#wt').value=w?de(w):'';
  const wk=Object.keys(D.days).filter(k=>D.days[k].weight&&k<=cur).sort().slice(-10);
+ const wes=ks.flatMap(k=>(D.days[k]||{entries:[]}).entries);
+ $('#wnuts').innerHTML=nutHtml(wes,logged.length||1);
  $('#wlist').innerHTML=wk.length?wk.map(k=>`<span>${label(k)}: <b>${de(D.days[k].weight)} kg</b></span>`).join(''):'<span>Noch kein Gewicht eingetragen</span>';
 }
 $('#bars').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b){cur=b.dataset.k;followToday=cur===key(new Date());setView('day')}});
@@ -497,8 +593,10 @@ $('#wf').addEventListener('submit',e=>{
 function fillSet(){
  const g=D.goals;$('#gk').value=g.k;$('#gp').value=g.p;$('#gc').value=g.c;$('#gf').value=g.f;
  const c=D.calc;if(c){$('#cs').value=c.s;$('#ca').value=c.a;$('#ch').value=c.h;$('#cw').value=c.w;$('#cl').value=c.l;$('#cg').value=c.g}
+ $('#sx').value=sex();
  $('#ver').textContent=`Version ${VERSION} · ${Object.keys(D.days).length} Tage · ${Object.keys(D.foods).length} Lebensmittel`;
 }
+$('#sx').addEventListener('change',()=>{D.sex=$('#sx').value;save();renderDay();flash('Referenzwerte angepasst')});
 $('#saveg').onclick=()=>{
  D.goals={k:num($('#gk').value)||DEF.k,p:num($('#gp').value),c:num($('#gc').value),f:num($('#gf').value)};
  save();renderHead();flash('Ziele gespeichert');
@@ -558,7 +656,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){D=load();
 
 /* ---------- install hint (iPhone, nicht installiert) ---------- */
 const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
-if(!standalone&&!D.hideInstall&&/iPhone|iPad|iPod/.test(navigator.userAgent))$('#install').hidden=false;
+if(!standalone&&!D.hideInstall&&(/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)))$('#install').hidden=false;
 $('#instx').onclick=()=>{$('#install').hidden=true;D.hideInstall=true;save()};
 
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
