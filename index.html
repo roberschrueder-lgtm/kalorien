@@ -72,6 +72,8 @@ main{padding-top:18px;padding-bottom:calc(60px + env(safe-area-inset-bottom,0px)
 .res button:last-child{border-bottom:0}
 .res .s{font-size:13px;color:var(--mute);font-weight:400}
 .res .new{color:var(--tomd);font-weight:600}
+.res .hd{padding:8px 14px 6px;font-size:13px;font-weight:600;color:var(--mute);background:var(--card);border-bottom:1px solid var(--line)}
+.res .msg{padding:10px 14px;font-size:14px;color:var(--mute);border-bottom:1px solid var(--line)}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chips button{flex:none;min-height:40px;font-weight:500;font-size:14px;border:1px solid var(--line);background:var(--bg);border-radius:999px;white-space:nowrap}
@@ -271,7 +273,7 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500}
 
 <script>
 {
-const VERSION='1.1';
+const VERSION='1.2';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -430,20 +432,79 @@ function renderDay(){
  $('#nutref').textContent=`Anteil am Tagesbedarf, Referenz: ${sex()==='w'?'Frau':'Mann'} (DGE). Lebensmittelwerte sind Durchschnittswerte – zur Orientierung.`;
  renderHead();
 }
-function renderRes(){
- const q=$('#q').value;
- if(!q.trim()){$('#res').hidden=true;return}
- const r=search(q,8);
- $('#res').innerHTML=r.map(f=>`<button data-f="${esc(f.id)}"><span>${f.fav?'<span class="star">★</span> ':''}${esc(f.n)}</span><span class="s">${de(f.k)} kcal/100 ${unit(f)}</span></button>`).join('')
-  +`<button data-newfood="1" class="new">+ „${esc(q.trim())}“ neu anlegen</button>`;
- $('#res').hidden=false;
+/* ---------- Datenbank (USDA, lokal) + Open Food Facts (online) ---------- */
+let DB=[];
+fetch('lebensmittel.json').then(r=>r.ok?r.json():[]).then(a=>{DB=a.map(o=>({...o,id:'u'+o.src.split(' ')[1]}));renderRes()}).catch(()=>{});
+let off={q:'',items:[],state:''},offT=null,offAC=null;
+const OFFX={fi:['fiber_100g',1],su:['sugars_100g',1],sa:['salt_100g',1],vc:['vitamin-c_100g',1e3],vd:['vitamin-d_100g',1e6],b12:['vitamin-b12_100g',1e6],
+ fol:['vitamin-b9_100g',1e6],ca:['calcium_100g',1e3],fe:['iron_100g',1e3],mg:['magnesium_100g',1e3],ka:['potassium_100g',1e3],zn:['zinc_100g',1e3]};
+const OFFMAX={fi:80,su:100,sa:100,vc:3000,vd:100,b12:100,fol:3000,ca:3000,fe:100,mg:1000,ka:5000,zn:100};
+function offFood(h){
+ const n=h.nutriments||{};let k=n['energy-kcal_100g'];if(k==null&&n['energy_100g']!=null)k=n['energy_100g']/4.184;
+ const name=String(h.product_name_de||h.product_name||'').trim();if(!name||k==null||!(k>=0&&k<=950))return null;
+ const brand=String(Array.isArray(h.brands)?h.brands[0]||'':h.brands||'').replace(/^[a-z]{2}:/,'').split(',')[0].trim();
+ const x={};for(const[kk,[f,m]]of Object.entries(OFFX)){const v=+n[f];if(n[f]!=null&&isFinite(v)&&v>=0&&v*m<=OFFMAX[kk])x[kk]=Math.round(v*m*100)/100}
+ const sq=+h.serving_quantity;
+ return{id:'off'+String(h.code||'').replace(/\D/g,'').slice(0,20),n:(name+(brand&&!name.toLowerCase().includes(brand.toLowerCase())?' ('+brand+')':'')).slice(0,80),
+  k:Math.round(k),p:num1(n['proteins_100g'],100),c:num1(n['carbohydrates_100g'],100),f:num1(n['fat_100g'],100),u:'g',
+  pn:sq>0&&sq<2000?'Portion':'',pg:sq>0&&sq<2000?Math.round(sq):0,x:Object.keys(x).length?x:null,src:'Open Food Facts',de:(h.countries_tags||[]).includes('en:germany')};
 }
-$('#q').addEventListener('input',renderRes);
+function offSearch(q){
+ clearTimeout(offT);if(offAC)offAC.abort();
+ if(q.length<3){off={q,items:[],state:''};return}
+ if(!navigator.onLine){off={q,items:[],state:'offline'};return}
+ off={q,items:[],state:'loading'};
+ offT=setTimeout(async()=>{
+  offAC=new AbortController();
+  try{
+   const u='https://search.openfoodfacts.org/search?page_size=15&langs=de&fields=code,product_name,product_name_de,brands,nutriments,serving_quantity,countries_tags&q='+encodeURIComponent(q);
+   const r=await fetch(u,{signal:offAC.signal});if(!r.ok)throw 0;const d=await r.json();
+   const items=(d.hits||[]).map(offFood).filter(Boolean).filter(f=>f.id!=='off').sort((a,b)=>b.de-a.de).slice(0,8);
+   if($('#q').value.trim()===q){off={q,items,state:'done'};renderRes(true)}
+  }catch(e){if(e&&e.name==='AbortError')return;if($('#q').value.trim()===q){off={q,items:[],state:'error'};renderRes(true)}}
+ },450);
+}
+function dbSearch(q,limit){
+ const n=norm(q.trim());if(!n)return[];
+ const own=new Set(Object.values(D.foods).map(f=>norm(f.n)));
+ return DB.filter(f=>norm(f.n).includes(n)&&!own.has(norm(f.n))&&!D.foods[f.id])
+  .sort((a,b)=>(norm(b.n).startsWith(n)-norm(a.n).startsWith(n))||a.n.length-b.n.length).slice(0,limit);
+}
+const resRow=(f,attr,tag)=>`<button ${attr}="${esc(f.id)}"><span>${f.fav?'<span class="star">★</span> ':''}${esc(f.n)}</span><span class="s">${de(f.k)} kcal/100 ${unit(f)}</span></button>`;
+function renderRes(fromOff){
+ const q=$('#q').value.trim();
+ if(!q){$('#res').hidden=true;off={q:'',items:[],state:''};return}
+ if(!fromOff&&off.q!==q)offSearch(q);
+ const mine=search(q,6),db=dbSearch(q,6);
+ let h='';
+ if(mine.length)h+=`<div class="hd">Meine Liste</div>`+mine.map(f=>resRow(f,'data-f')).join('');
+ if(db.length)h+=`<div class="hd">Lebensmittel-Datenbank</div>`+db.map(f=>resRow(f,'data-db')).join('');
+ if(q.length>=3){
+  h+=`<div class="hd">Markenprodukte (Open Food Facts)</div>`;
+  if(off.state==='loading')h+=`<div class="msg">Suche online …</div>`;
+  else if(off.state==='offline')h+=`<div class="msg">Offline – Markensuche braucht Internet.</div>`;
+  else if(off.state==='error')h+=`<div class="msg">Online-Suche gerade nicht erreichbar.</div>`;
+  else if(off.state==='done'&&!off.items.length)h+=`<div class="msg">Nichts gefunden.</div>`;
+  h+=off.items.map(f=>resRow(f,'data-off')).join('');
+ }
+ h+=`<button data-newfood="1" class="new">+ „${esc(q)}“ selbst anlegen</button>`;
+ $('#res').innerHTML=h;$('#res').hidden=false;
+}
+function adopt(f){ // Treffer aus Datenbank/online in die eigene Liste übernehmen
+ if(D.foods[f.id])return D.foods[f.id];
+ const o={id:f.id,n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,u:f.u||'g',pn:f.pn||'',pg:f.pg||0,x:f.x||null,src:f.src||'',fav:false,used:0,last:0};
+ D.foods[o.id]=o;save();return o;
+}
+$('#q').addEventListener('input',()=>renderRes());
 $('#addf').addEventListener('submit',e=>{e.preventDefault();const b=$('#res button');if(b&&!$('#res').hidden)b.click()});
 $('#res').addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
- if(b.dataset.newfood){const n=$('#q').value.trim();clearSearch();foodSheet(null,{n,thenAdd:true})}
- else{const f=D.foods[b.dataset.f];clearSearch();if(f)amountSheet(f)}
+ if(b.dataset.newfood){const n=$('#q').value.trim();clearSearch();foodSheet(null,{n,thenAdd:true});return}
+ let f=null;
+ if(b.dataset.f)f=D.foods[b.dataset.f];
+ else if(b.dataset.db){const d=DB.find(x=>x.id===b.dataset.db);if(d)f=adopt(d)}
+ else if(b.dataset.off){const d=off.items.find(x=>x.id===b.dataset.off);if(d)f=adopt(d)}
+ clearSearch();if(f)amountSheet(f);
 });
 const clearSearch=()=>{$('#q').value='';$('#res').hidden=true;$('#q').blur()};
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b&&D.foods[b.dataset.f])amountSheet(D.foods[b.dataset.f])});
@@ -516,7 +577,7 @@ function delEntry(id){
 function foodSheet(f,opt={}){
  const isNew=!f;const x=f||{n:opt.n||'',k:'',p:'',c:'',f:'',u:'g',pn:'',pg:'',fav:false};
  const v=n=>n===''||n==null?'':esc(de(n));
- openSheet(`<h2>${isNew?'Neues Lebensmittel':'Lebensmittel bearbeiten'}</h2><p class="hint">Werte von der Verpackung, Spalte „pro 100 g“.</p>
+ openSheet(`<h2>${isNew?'Neues Lebensmittel':'Lebensmittel bearbeiten'}</h2><p class="hint">${x.src?'Quelle: '+esc(x.src)+'. ':''}Werte von der Verpackung, Spalte „pro 100 g“.</p>
   <label>Name<input id="fn" value="${esc(x.n)}"></label>
   <div class="grid4"><label>kcal<input id="fk" type="text" inputmode="decimal" value="${v(x.k)}"></label><label>Eiweiß<input id="fp" type="text" inputmode="decimal" value="${v(x.p)}"></label><label>KH<input id="fc" type="text" inputmode="decimal" value="${v(x.c)}"></label><label>Fett<input id="ff" type="text" inputmode="decimal" value="${v(x.f)}"></label></div>
   <div class="grid2"><label>Einheit<select id="fu"><option value="g">pro 100 g</option><option value="ml"${x.u==='ml'?' selected':''}>pro 100 ml</option></select></label><label>Portion (optional)<input id="fpn" value="${esc(x.pn||'')}" placeholder="z. B. Scheibe"></label><label>Portionsgröße (g/ml)<input id="fpg" type="text" inputmode="decimal" value="${v(x.pg)}"></label></div>
